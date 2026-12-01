@@ -61,7 +61,7 @@ async function pollFromFastly(service) {
       }
       timestamps.set(service, valuableData.Timestamp)
       valuableData.Data.map((data) => {
-        batchAndSend(data.datacenter, { id: service, name: serviceDetail.name });
+        batchAndSend(data.datacenter, { id: service, name: serviceDetail.name }, data.recorded);
       })
     }
 
@@ -115,7 +115,7 @@ function usableMetrics(metrics) {
   return usable;
 }
 
-async function batchAndSend(aggregate, service) {
+async function batchAndSend(aggregate, service, recorded) {
   const events = []
   for (const [datacenter, metrics] of Object.entries(aggregate)) {
     const event = {
@@ -124,6 +124,8 @@ async function batchAndSend(aggregate, service) {
       "eventType": EVENT_TYPE,
       "service_id": service.id,
       "service_name": service.name,
+      // The second Fastly recorded the metrics; prefer over an ambiguous at-ingest timestamp
+      "timestamp": recorded,
       datacenter,
     };
     const attributeCount = Object.keys(event).length;
