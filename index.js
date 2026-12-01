@@ -15,7 +15,8 @@ const POLL_INTERVAL = process.env.POLL_INTERVAL || 180000 // 3 minutes.
 // A limitation of Fastly is that you have to query one service at a time. I chose to create an array of my service ids, and loop through them.
 const LIST_OF_SERVICES = process.env.SERVICES.split(" ");
 
-let timestamp = 0;
+// Fastly's realtime cursor is per service; sharing one across services skips seconds.
+const timestamps = new Map();
 
 const realtimeApiClient = new ApiClient();
 realtimeApiClient.basePath = "https://rt.fastly.com";
@@ -42,13 +43,13 @@ async function pollFromFastly(service) {
     const serviceDetail = await serviceApi.getService({ service_id: service });
     const valuableData = await realtimeApi.getStatsLastSecond({
       service_id: service,
-      timestamp_in_seconds: timestamp
+      timestamp_in_seconds: timestamps.get(service) ?? 0
     });
 
     if (valuableData.Error) {
       console.log('error in stats', valuableData.Error)
     } else {
-      timestamp = valuableData.Timestamp
+      timestamps.set(service, valuableData.Timestamp)
       valuableData.Data.map((data) => {
         batchAndSend(data.datacenter, { id: service, name: serviceDetail.name });
       })
