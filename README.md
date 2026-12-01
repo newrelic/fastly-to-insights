@@ -27,6 +27,8 @@ Additionally, the polling interval (how often realtime metrics are requested fro
 
 Metrics are sent as Fastly reports them, except that metrics with invalid attribute names or values that aren't numbers or strings are skipped with a warning on stderr. `miss_histogram` is skipped without a warning: it is a histogram object, which an event can't carry, so it isn't emitted at this time.
 
+Set `OUTPUT` to `stdout` to print each event as a line of JSON on stdout instead of sending it to Insights, for example to try the image locally. `ACCOUNT_ID` and `INSERT_KEY` aren't used in that mode. Progress and error messages go to stderr, so stdout only carries events.
+
 ### Example
 
 ```shell

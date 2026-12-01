@@ -9,6 +9,8 @@ const INSERT_KEY = process.env.INSERT_KEY
 const FASTLY_KEY = process.env.FASTLY_KEY
 const INSIGHTS_HOST = process.env.INSIGHTS_HOST || "insights-collector.newrelic.com";
 const EVENT_TYPE = process.env.EVENT_TYPE || "FastlySample";
+// Set OUTPUT=stdout to print events as JSON lines instead of sending them to Insights.
+const OUTPUT_TO_STDOUT = process.env.OUTPUT === "stdout";
 // Fastly's realtime API only returns the most recent 120 seconds, so the interval has to stay below that to avoid gaps.
 const REALTIME_WINDOW_SECONDS = 120;
 const POLL_INTERVAL = process.env.POLL_INTERVAL || 60000 // 1 minute.
@@ -41,7 +43,7 @@ function pollServices() {
 }
 
 async function pollFromFastly(service) {
-  console.log(`Polling ${service}`);
+  console.error(`Polling ${service}`);
 
   try {
     const serviceDetail = await fastlyGet(FASTLY_API_HOST, `/service/${service}`);
@@ -51,11 +53,11 @@ async function pollFromFastly(service) {
     );
 
     if (valuableData.Error) {
-      console.log('error in stats', valuableData.Error)
+      console.error('error in stats', valuableData.Error)
     } else {
       const previous = timestamps.get(service);
       if (previous && valuableData.Timestamp - previous > REALTIME_WINDOW_SECONDS) {
-        console.log(`gap in stats for ${service}: ${valuableData.Timestamp - previous}s since last poll exceeds the ${REALTIME_WINDOW_SECONDS}s Fastly realtime window`);
+        console.error(`gap in stats for ${service}: ${valuableData.Timestamp - previous}s since last poll exceeds the ${REALTIME_WINDOW_SECONDS}s Fastly realtime window`);
       }
       timestamps.set(service, valuableData.Timestamp)
       valuableData.Data.map((data) => {
@@ -64,7 +66,7 @@ async function pollFromFastly(service) {
     }
 
   } catch (error) {
-    console.log('error fetching stats', error)
+    console.error('error fetching stats', error)
   }
 }
 
@@ -131,7 +133,9 @@ async function batchAndSend(aggregate, service) {
     events.push(event);
   }
 
-  if (events.length > 0) {
+  if (OUTPUT_TO_STDOUT) {
+    events.forEach((event) => console.log(JSON.stringify(event)));
+  } else if (events.length > 0) {
     await sendToInsights(events);
   }
 }
@@ -150,6 +154,6 @@ async function sendToInsights(events) {
       body
     });
   } catch (error) {
-    console.log('error posting to insights', error);
+    console.error('error posting to insights', error);
   }
 }
