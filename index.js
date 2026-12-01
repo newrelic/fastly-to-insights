@@ -9,7 +9,9 @@ const INSERT_KEY = process.env.INSERT_KEY
 const FASTLY_KEY = process.env.FASTLY_KEY
 const INSIGHTS_HOST = process.env.INSIGHTS_HOST || "insights-collector.newrelic.com";
 const EVENT_TYPE = process.env.EVENT_TYPE || "FastlySample";
-const POLL_INTERVAL = process.env.POLL_INTERVAL || 180000 // 3 minutes.
+// Fastly's realtime API only returns the most recent 120 seconds, so the interval has to stay below that to avoid gaps.
+const REALTIME_WINDOW_SECONDS = 120;
+const POLL_INTERVAL = process.env.POLL_INTERVAL || 60000 // 1 minute.
 
 // A limitation of Fastly is that you have to query one service at a time. I chose to create an array of my service ids, and loop through them.
 const LIST_OF_SERVICES = process.env.SERVICES.split(" ");
@@ -28,9 +30,9 @@ async function fastlyGet(host, path) {
   return response.json();
 }
 
-// Perform an initial poll of the services and then set an interval to poll every 3 minutes.
+// Perform an initial poll of the services and then set an interval to poll every minute.
 pollServices();
-setInterval(pollServices, POLL_INTERVAL) // 3 minutes
+setInterval(pollServices, POLL_INTERVAL)
 
 function pollServices() {
   LIST_OF_SERVICES.map(async (service) => {
@@ -51,6 +53,10 @@ async function pollFromFastly(service) {
     if (valuableData.Error) {
       console.log('error in stats', valuableData.Error)
     } else {
+      const previous = timestamps.get(service);
+      if (previous && valuableData.Timestamp - previous > REALTIME_WINDOW_SECONDS) {
+        console.log(`gap in stats for ${service}: ${valuableData.Timestamp - previous}s since last poll exceeds the ${REALTIME_WINDOW_SECONDS}s Fastly realtime window`);
+      }
       timestamps.set(service, valuableData.Timestamp)
       valuableData.Data.map((data) => {
         batchAndSend(data.datacenter, { id: service, name: serviceDetail.name });

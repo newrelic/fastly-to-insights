@@ -23,7 +23,7 @@ The Fastly to Insights image is configured by environment variables. These are m
 
 `SERVICES` needs to be a string with the ids of the Fastly services you want to see data for in Insights, separated by a space. I know that's not ideal. A limitation of Fastly is that you have to query one service at a time, so I chose to create an array of service ids and loop through them to query Fastly. A limitation of Docker is that you can't pass an array via the command line, so I chose to split a string on "` `". If you have a better idea, I would love to hear it - please contribute!
 
-Additionally, the polling interval (how often realtime metrics are requested from Fastly) can be configured by setting the `POLL_INTERVAL` which, by default, is 3 minutes.
+Additionally, the polling interval (how often realtime metrics are requested from Fastly) can be configured by setting the `POLL_INTERVAL` which, by default, is 1 minute. Fastly's realtime API only returns the most recent 120 seconds, so intervals longer than that lose data.
 
 Metrics are sent as Fastly reports them, except that metrics with invalid attribute names or values that aren't numbers or strings are skipped with a warning on stderr. `miss_histogram` is skipped without a warning: it is a histogram object, which an event can't carry, so it isn't emitted at this time.
 
