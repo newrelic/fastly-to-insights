@@ -3,7 +3,6 @@
 
 import { gzipSync } from 'node:zlib';
 import fetch from 'node-fetch';
-import { ApiClient, RealtimeApi, ServiceApi } from "fastly";
 
 const ACCOUNT_ID = process.env.ACCOUNT_ID
 const INSERT_KEY = process.env.INSERT_KEY
@@ -18,13 +17,16 @@ const LIST_OF_SERVICES = process.env.SERVICES.split(" ");
 // Fastly's realtime cursor is per service; sharing one across services skips seconds.
 const timestamps = new Map();
 
-const realtimeApiClient = new ApiClient();
-realtimeApiClient.basePath = "https://rt.fastly.com";
-realtimeApiClient.authenticate(FASTLY_KEY);
-const realtimeApi = new RealtimeApi(realtimeApiClient);
-const apiClient = new ApiClient();
-apiClient.authenticate(FASTLY_KEY);
-const serviceApi = new ServiceApi(apiClient);
+const FASTLY_API_HOST = "https://api.fastly.com";
+const FASTLY_REALTIME_HOST = "https://rt.fastly.com";
+
+async function fastlyGet(host, path) {
+  const response = await fetch(`${host}${path}`, { headers: { "Fastly-Key": FASTLY_KEY } });
+  if (!response.ok) {
+    throw new Error(`GET ${host}${path} returned ${response.status} ${response.statusText}`);
+  }
+  return response.json();
+}
 
 // Perform an initial poll of the services and then set an interval to poll every 3 minutes.
 pollServices();
@@ -40,11 +42,11 @@ async function pollFromFastly(service) {
   console.log(`Polling ${service}`);
 
   try {
-    const serviceDetail = await serviceApi.getService({ service_id: service });
-    const valuableData = await realtimeApi.getStatsLastSecond({
-      service_id: service,
-      timestamp_in_seconds: timestamps.get(service) ?? 0
-    });
+    const serviceDetail = await fastlyGet(FASTLY_API_HOST, `/service/${service}`);
+    const valuableData = await fastlyGet(
+      FASTLY_REALTIME_HOST,
+      `/v1/channel/${service}/ts/${timestamps.get(service) ?? 0}`
+    );
 
     if (valuableData.Error) {
       console.log('error in stats', valuableData.Error)
@@ -60,16 +62,67 @@ async function pollFromFastly(service) {
   }
 }
 
+const MAX_ATTRIBUTES_PER_EVENT = 255;
+const VALID_ATTRIBUTE_NAME = /^[A-Za-z0-9_]{1,255}$/;
+// Known to be unsupported, so skipped without a warning: histogram-valued metrics can't be event attributes.
+const UNSUPPORTED_METRICS = new Set(["miss_histogram"]);
+const EVENT_FIELDS = ["eventType", "service_id", "service_name", "timestamp", "datacenter"];
+
+// Metrics are passed through as Fastly sends them, so warn about anything Insights
+// would reject or mangle, once per distinct problem rather than once per event.
+// The set of problems seen is capped so a stream of ever-changing bad names can't grow it forever.
+const MAX_REMEMBERED_WARNINGS = 1000;
+const warned = new Set();
+function warnOnce(id, message) {
+  const key = id.slice(0, 100);
+  if (warned.has(key)) {
+    return;
+  }
+  if (warned.size < MAX_REMEMBERED_WARNINGS) {
+    warned.add(key);
+    console.error(message);
+  } else if (warned.size === MAX_REMEMBERED_WARNINGS) {
+    warned.add("suppressing");
+    console.error(`more than ${MAX_REMEMBERED_WARNINGS} distinct metric problems seen; suppressing further warnings`);
+  }
+}
+
+function usableMetrics(metrics) {
+  const usable = {};
+  for (const [name, value] of Object.entries(metrics)) {
+    if (UNSUPPORTED_METRICS.has(name)) {
+      continue;
+    }
+    if (!VALID_ATTRIBUTE_NAME.test(name)) {
+      warnOnce(`name:${name}`, `ignoring metric with invalid attribute name ${JSON.stringify(name)}`);
+    } else if (typeof value !== "number" && typeof value !== "string") {
+      warnOnce(`type:${name}`, `ignoring metric ${name} with unsupported ${value === null ? "null" : typeof value} value`);
+    } else {
+      if (EVENT_FIELDS.includes(name)) {
+        warnOnce(`reserved:${name}`, `metric ${name} has the same name as an event field and is overridden by it`);
+      }
+      usable[name] = value;
+    }
+  }
+  return usable;
+}
+
 async function batchAndSend(aggregate, service) {
   const events = []
   for (const [datacenter, metrics] of Object.entries(aggregate)) {
-    events.push({
+    const event = {
+      // Metrics come first so the event fields below win if Fastly ever sends a metric with the same name.
+      ...usableMetrics(metrics),
       "eventType": EVENT_TYPE,
       "service_id": service.id,
       "service_name": service.name,
       datacenter,
-      ...metrics,
-    });
+    };
+    const attributeCount = Object.keys(event).length;
+    if (attributeCount > MAX_ATTRIBUTES_PER_EVENT) {
+      warnOnce(`count:${service.id}`, `events for ${service.id} have ${attributeCount} attributes, over the Insights limit of ${MAX_ATTRIBUTES_PER_EVENT}`);
+    }
+    events.push(event);
   }
 
   if (events.length > 0) {

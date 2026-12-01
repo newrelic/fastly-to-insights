@@ -25,6 +25,8 @@ The Fastly to Insights image is configured by environment variables. These are m
 
 Additionally, the polling interval (how often realtime metrics are requested from Fastly) can be configured by setting the `POLL_INTERVAL` which, by default, is 3 minutes.
 
+Metrics are sent as Fastly reports them, except that metrics with invalid attribute names or values that aren't numbers or strings are skipped with a warning on stderr. `miss_histogram` is skipped without a warning: it is a histogram object, which an event can't carry, so it isn't emitted at this time.
+
 ### Example
 
 ```shell
